@@ -672,47 +672,14 @@ func TestAllocateValidatesAnnotationAgainstLimits(t *testing.T) {
 }
 
 func TestIsSchedulableTopologyKey(t *testing.T) {
-	defer func(n int) { splitCount = n }(splitCount)
-	splitCount = 10 // these tests pin one slot count for every GPU
-	wholeGPU := map[string]interface{}{"devID": "0000:05:00.0", "computePartitionType": "spx", "memoryPartitionType": "nps1"}
-	qpxParent := map[string]interface{}{"devID": "0000:15:00.0", "computePartitionType": "qpx", "memoryPartitionType": "nps1"}
-	noPartition := map[string]interface{}{"devID": "0000:75:00.0", "computePartitionType": "", "memoryPartitionType": ""}
-	xcp := map[string]interface{}{"devID": "0000:15:00.0", "computePartitionType": "qpx", "memoryPartitionType": "nps1"}
-	qpxNoXCP := map[string]interface{}{"devID": "0000:25:00.0", "computePartitionType": "qpx", "memoryPartitionType": "nps1"}
-	partitions := xcpParents(map[string]map[string]interface{}{
-		"0000:05:00.0": wholeGPU, "0000:15:00.0": qpxParent, "amdgpu_xcp_30": xcp,
-		"0000:75:00.0": noPartition, "0000:25:00.0": qpxNoXCP,
-	})
-	if !(&AMDGPUPlugin{operatingMode: "partition"}).isSchedulableTopologyKey("0000:25:00.0", qpxNoXCP, partitions) {
-		t.Error("partition mode: QPX GPU whose kernel exposes no XCP nodes should register whole")
-	}
-
-	cu := &AMDGPUPlugin{operatingMode: "cu"}
-	if !cu.isSchedulableTopologyKey("0000:05:00.0", wholeGPU, partitions) {
-		t.Error("cu mode: SPX whole GPU should be schedulable")
-	}
-	if !cu.isSchedulableTopologyKey("0000:15:00.0", qpxParent, partitions) {
-		t.Error("cu mode: QPX whole GPU should be schedulable (CU slicing over the whole GPU)")
-	}
-	if cu.isSchedulableTopologyKey("amdgpu_xcp_30", xcp, partitions) {
-		t.Error("cu mode: XCP partition must not register")
-	}
-	if !cu.isSchedulableTopologyKey("0000:75:00.0", noPartition, partitions) {
-		t.Error("cu mode: GPU without partition support should be schedulable")
-	}
-
-	partition := &AMDGPUPlugin{operatingMode: "partition"}
-	if !partition.isSchedulableTopologyKey("0000:05:00.0", wholeGPU, partitions) {
-		t.Error("partition mode: SPX whole GPU (1 partition) should register as a hard device")
-	}
-	if partition.isSchedulableTopologyKey("0000:15:00.0", qpxParent, partitions) {
-		t.Error("partition mode: QPX whole GPU is replaced by its XCP partitions")
-	}
-	if !partition.isSchedulableTopologyKey("amdgpu_xcp_30", xcp, partitions) {
-		t.Error("partition mode: XCP partition should register")
-	}
-	if !partition.isSchedulableTopologyKey("0000:75:00.0", noPartition, partitions) {
-		t.Error("partition mode: GPU without partitions has no hard form but still registers soft")
+	for _, mode := range []string{"cu", "partition"} {
+		p := &AMDGPUPlugin{operatingMode: mode}
+		if !p.isSchedulableTopologyKey("0000:15:00.0") {
+			t.Errorf("%s mode: a GPU should register, partitioned or not", mode)
+		}
+		if got, want := p.isSchedulableTopologyKey("amdgpu_xcp_30"), mode == "partition"; got != want {
+			t.Errorf("%s mode: XCP partition registers = %v, want %v", mode, got, want)
+		}
 	}
 }
 

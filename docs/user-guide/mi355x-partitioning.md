@@ -29,11 +29,14 @@ on the kernel's KFD topology, not on the plugin:
   KFD topology changes after a hardware partition flip: on 6.8.0-136, after
   the plugin flips a GPU to qpx, the XGMI reset re-probes KFD and 3 of the 4
   partition nodes per GPU appear (21 XCP entries for 7 qpx GPUs, verified
-  live). The missing 4th node is dropped by the same render-minor gate.
+  live). The first partition gets no `amdgpu_xcp_*` device: it keeps the PCI
+  device and registers under the AMD SMI UUID of the GPU.
   Additionally, the partitions of one GPU share a single ROCr unique_id on
-  this kernel, so the scheduler sees 3 devices with one ID and can only
-  allocate one partition per GPU safely; distinct per-partition unique_ids
-  need a kernel/driver that reports them.
+  this kernel, so the scheduler sees the 3 `amdgpu_xcp_*` devices with one ID
+  and can only allocate one of them per GPU safely, next to the first
+  partition. Request one partition per container: ROCr cannot tell two
+  partitions of one GPU apart. Distinct per-partition unique_ids need a
+  kernel/driver that reports them.
 
 ## Known kernel caveat: 6.8.0-136
 

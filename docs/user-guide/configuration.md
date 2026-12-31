@@ -34,11 +34,11 @@ The plugin registers AMD GPUs in one of two modes:
   `Mode` set to the partition type (`spx`, `qpx`) and `Count: 1`. The device
   ID is the same as in cu mode, so Pods allocated before a mode switch keep
   their accounting. The kubelet-facing device list publishes
-  only the hard entries (no soft splits). Whole GPUs with `amdgpu_xcp_*`
-  partitions in KFD topology are replaced by them; any other partitioned GPU
-  registers as one hard device. GPUs without a compute partition type, and
-  GPUs that cannot change it (SR-IOV VFs have no `available_compute_partition`
-  file), stay soft.
+  only the hard entries (no soft splits). A GPU with `amdgpu_xcp_*`
+  partitions in KFD topology registers as its first partition, next to them;
+  any other partitioned GPU registers as one hard device. GPUs without a
+  compute partition type, and GPUs that cannot change it (SR-IOV VFs have no
+  `available_compute_partition` file), stay soft.
 
 Mode resolution, lowest to highest precedence:
 

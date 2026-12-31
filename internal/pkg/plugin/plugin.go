@@ -476,17 +476,11 @@ func xcpParents(devices map[string]map[string]interface{}) map[string]bool {
 
 // isSchedulableTopologyKey: in cu mode every whole-GPU key registers (CU
 // slicing over the full GPU); XCP partition keys only register in partition
-// mode, where they replace their parent GPU. A partitioned GPU whose kernel
-// exposes no XCP nodes registers whole.
-func (p *AMDGPUPlugin) isSchedulableTopologyKey(key string, deviceData map[string]interface{}, parents map[string]bool) bool {
-	if strings.HasPrefix(key, "amdgpu_xcp_") {
-		return p.operatingMode == "partition"
-	}
-	if p.operatingMode == "partition" {
-		bdf, _ := deviceData["devID"].(string)
-		return !parents[bdf]
-	}
-	return true
+// mode, next to their parent GPU: the kernel gives the first partition no XCP
+// node, it is the PCI device itself. A partitioned GPU whose kernel exposes
+// no XCP nodes registers whole.
+func (p *AMDGPUPlugin) isSchedulableTopologyKey(key string) bool {
+	return p.operatingMode == "partition" || !strings.HasPrefix(key, "amdgpu_xcp_")
 }
 
 // hardPartitionType is the compute partition type a GPU registers as a hard
@@ -665,7 +659,7 @@ func (p *AMDGPUPlugin) getAPIDevices() []*utils.DeviceInfo {
 	nodeIDs := make([]int, 0, len(keys))
 	for _, key := range keys {
 		deviceData := gpus[key]
-		if !p.isSchedulableTopologyKey(key, deviceData, parents) {
+		if !p.isSchedulableTopologyKey(key) {
 			continue
 		}
 
@@ -680,7 +674,7 @@ func (p *AMDGPUPlugin) getAPIDevices() []*utils.DeviceInfo {
 		if !ok {
 			continue
 		}
-		if strings.HasPrefix(key, "amdgpu_xcp_") {
+		if p.operatingMode == "partition" && parents[bdf] {
 			capacity = amdgpu.PartitionCapacity(capacity, partitionsByBDF[bdf])
 		}
 		renderD, ok := deviceData["renderD"].(int)
@@ -842,10 +836,9 @@ func (p *AMDGPUPlugin) WatchAndRegister() {
 
 func (p *AMDGPUPlugin) getDevices() []*allocator.Device {
 	devices := amdgpu.GetAMDGPUs(p.sysRoot())
-	parents := xcpParents(devices)
 	var deviceList []*allocator.Device
 	for id, deviceData := range devices {
-		if !p.isSchedulableTopologyKey(id, deviceData, parents) {
+		if !p.isSchedulableTopologyKey(id) {
 			continue
 		}
 		for _, kid := range p.kubeletIDs(id, deviceData) {
@@ -909,10 +902,9 @@ func (p *AMDGPUPlugin) ListAndWatch(e *pluginapi.Empty, s pluginapi.DevicePlugin
 // partition type is resource. In cu mode each GPU is split into slots, in
 // partition mode each hard partition is one "<key>#<type>" device.
 func (p *AMDGPUPlugin) kubeletDevices(gpus map[string]map[string]interface{}, homogeneous bool, resource string) []*pluginapi.Device {
-	parents := xcpParents(gpus)
 	byType := make(map[string][]*pluginapi.Device)
 	for id, device := range gpus {
-		if !p.isSchedulableTopologyKey(id, device, parents) {
+		if !p.isSchedulableTopologyKey(id) {
 			continue
 		}
 		numa := int64(device["numaNode"].(int))

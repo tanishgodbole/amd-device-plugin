@@ -99,8 +99,9 @@ func TestRegistrationWithoutAMDSMI(t *testing.T) {
 	}
 }
 
-// xcpFixture adds a KFD node for amdgpu_xcp_0 (renderD129, parent
-// 0000:75:00.0) to a copy of the MI355X tree, like a kernel exposing XCPs.
+// xcpFixture switches 0000:75:00.0 to DPX in a copy of the MI355X tree and adds
+// the KFD node of its second partition, amdgpu_xcp_0 (renderD129). The first
+// one keeps the PCI device and renderD128, as in amdgpu_xcp_dev_alloc.
 func xcpFixture(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
@@ -114,6 +115,10 @@ func xcpFixture(t *testing.T) string {
 	}
 	xcp := strings.Replace(string(props), "drm_render_minor 128", "drm_render_minor 129", 1)
 	xcp = strings.Replace(xcp, "unique_id 637966063454657373", "unique_id 42", 1)
+	mode := filepath.Join(root, "module/amdgpu/drivers/pci:amdgpu/0000:75:00.0/current_compute_partition")
+	if err := os.WriteFile(mode, []byte("DPX\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(filepath.Join(nodes, "16"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +128,7 @@ func xcpFixture(t *testing.T) string {
 	return root
 }
 
-func TestXCPRegistrationReplacesParent(t *testing.T) {
+func TestXCPRegistrationKeepsFirstPartition(t *testing.T) {
 	defer func(n int) { splitCount = n }(splitCount)
 	splitCount = 10 // these tests pin one slot count for every GPU
 	golden := loadAmdsmiGolden(t, "../../../testdata/amdsmi-mi355x.json")
@@ -138,7 +143,7 @@ func TestXCPRegistrationReplacesParent(t *testing.T) {
 			return out, nil
 		}
 	}
-	profiles := []amdsmi.PartitionProfile{{Type: "SPX", NumPartitions: 1}, {Type: "QPX", NumPartitions: 4}}
+	profiles := []amdsmi.PartitionProfile{{Type: "SPX", NumPartitions: 1}, {Type: "DPX", NumPartitions: 2}}
 	newPlugin := func(mode string) *AMDGPUPlugin {
 		p := NewAMDGPUPlugin(WithSysfsRoot(xcpFixture(t)),
 			WithAmdSMI(lookup(func(g amdsmiGolden) string { return g.UUID }),
@@ -157,26 +162,31 @@ func TestXCPRegistrationReplacesParent(t *testing.T) {
 
 	stubCapacity(t)
 	devices := newPlugin("partition").getAPIDevices()
-	if len(devices) != 8 {
-		t.Fatalf("partition mode registered %d devices, want 7 GPUs + 1 XCP: %+v", len(devices), devices)
+	if len(devices) != 9 {
+		t.Fatalf("partition mode registered %d devices, want 8 GPUs + 1 XCP: %+v", len(devices), devices)
 	}
-	var xcp *utils.DeviceInfo
+	var partitions []*utils.DeviceInfo
 	for _, d := range devices {
 		if d.CustomInfo["pciBDF"] == "0000:75:00.0" {
-			if xcp != nil {
-				t.Fatal("parent 0000:75:00.0 registered alongside its XCP")
-			}
-			xcp = d
+			partitions = append(partitions, d)
+		} else if d.Mode != "spx" || d.Devcore != 304 {
+			t.Errorf("unpartitioned GPU = %+v, want the whole GPU", d)
 		}
 		if bdf, _ := d.CustomInfo["pciBDF"].(string); strings.Count(bdf, ":") != 2 {
 			t.Errorf("pciBDF %q is not the standard domain:bus:dev.fn spelling", bdf)
 		}
 	}
-	if xcp == nil || !strings.HasPrefix(xcp.ID, "GPU-") || xcp.Mode != "spx" || xcp.Count != 1 {
-		t.Fatalf("XCP entry = %+v, want hard GPU-<id> with Mode spx and Count 1", xcp)
+	if len(partitions) != 2 || partitions[0].ID == partitions[1].ID {
+		t.Fatalf("0000:75:00.0 registered as %+v, want its two partitions", partitions)
 	}
-	if xcp.CustomInfo["partitionProfile"] != "spx_nps1" {
-		t.Errorf("XCP partitionProfile = %v, want spx_nps1", xcp.CustomInfo["partitionProfile"])
+	for _, d := range partitions {
+		if d.Mode != "dpx" || d.Count != 1 || d.Devcore != 152 || d.Devmem != 143992 {
+			t.Errorf("partition = %+v, want a hard device with half of the GPU", d)
+		}
+	}
+	xcp := partitions[1]
+	if !strings.HasPrefix(xcp.ID, "GPU-") || xcp.CustomInfo["partitionProfile"] != "dpx_nps1" {
+		t.Errorf("XCP entry = %+v, want GPU-<id> with partitionProfile dpx_nps1", xcp)
 	}
 
 	// cu mode never registers XCPs; the parent stays a whole soft GPU.
