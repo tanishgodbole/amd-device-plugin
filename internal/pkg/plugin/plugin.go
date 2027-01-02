@@ -396,10 +396,10 @@ func (p *AMDGPUPlugin) Start() error {
 	}
 
 	// Initialize deviceCache before Allocate rebuilds CU occupancy from Pod
-	// annotations. The refresh loop starts only once this succeeds: the
-	// manager retries a failed Start, and each retry would leave a loop behind.
+	// annotations. The manager never retries a failed Start, which would leave
+	// the node without GPUs, so exit and let kubelet restart the container.
 	if err := p.RegisterInAnnotation(); err != nil {
-		return fmt.Errorf("initialize device cache: %w", err)
+		glog.Exitf("initialize device cache: %v", err)
 	}
 	go p.WatchAndRegister()
 

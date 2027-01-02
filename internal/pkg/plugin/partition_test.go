@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -373,20 +374,27 @@ func TestRegistrationByROCrIndex(t *testing.T) {
 	}
 }
 
+// The manager does not retry a failed Start, so a plugin that cannot reach the
+// API server has to exit for kubelet to restart it.
 func TestStartWithoutNode(t *testing.T) {
-	if !hasAMDGPU() {
-		t.Skip("no AMD GPU")
+	if sysfs := os.Getenv("START_WITHOUT_NODE"); sysfs != "" {
+		utils.KubeClient = fake.NewSimpleClientset()
+		_ = NewAMDGPUPlugin(WithSysfsRoot(sysfs), WithAllocator(allocator.NewBestEffortPolicy())).Start()
+		return
 	}
-	old := utils.KubeClient
-	utils.KubeClient = fake.NewSimpleClientset()
-	defer func() { utils.KubeClient = old }()
-	t.Setenv(utils.NodeNameEnvName, "missing")
-	p := NewAMDGPUPlugin(WithAllocator(allocator.NewBestEffortPolicy()))
-	if err := p.Start(); err == nil {
-		t.Fatal("Start without a node object succeeded, want the register error")
+	sysfs := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(sysfs, "module/amdgpu/drivers"), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	if p.operatingMode != "cu" {
-		t.Fatalf("mode = %q, want the cu default", p.operatingMode)
+	cmd := exec.Command(os.Args[0], "-test.run=^TestStartWithoutNode$", "-logtostderr")
+	cmd.Env = append(os.Environ(), "START_WITHOUT_NODE="+sysfs, utils.NodeNameEnvName+"=missing")
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || !strings.Contains(string(out), "initialize device cache") {
+		t.Fatalf("plugin kept running after a failed registration, err = %v:\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "operating mode: cu,") {
+		t.Fatalf("want the cu default when the node cannot be read:\n%s", out)
 	}
 }
 
